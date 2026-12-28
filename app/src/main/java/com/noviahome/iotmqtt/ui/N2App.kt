@@ -50,7 +50,8 @@ fun N2App(
     var showForm by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<MqttAccount?>(null) }
     var showAccountForm by remember { mutableStateOf(false) }
-    var gridColumns by remember { mutableIntStateOf(2) }
+    var gridColumns by remember { mutableIntStateOf(1) }
+    var sidebarExpanded by remember { mutableStateOf(false) }
     var dark by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf<String>()) }
     var toast by remember { mutableStateOf("") }
@@ -142,24 +143,33 @@ fun N2App(
             }
         ) { pad ->
             Row(Modifier.fillMaxSize().padding(pad)) {
-                NavigationRail(
-                    containerColor = if (dark) Color(0xFF191D25) else Color.White,
-                    header = { Text("N2", modifier = Modifier.padding(vertical = 16.dp), color = Blue, fontWeight = FontWeight.Bold) }
-                ) {
-                    listOf(
-                        "Home" to Icons.Default.Home,
-                        "Perangkat" to Icons.Default.Devices,
-                        "Log" to Icons.Default.ReceiptLong,
-                        "Akun" to Icons.Default.AccountCircle,
-                        "Setting" to Icons.Default.Settings
-                    ).forEach { (label, icon) ->
-                        NavigationRailItem(
-                            selected = page == label,
-                            onClick = { page = label },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
-                            alwaysShowLabel = true
-                        )
+                if (sidebarExpanded) {
+                    NavigationRail(
+                        containerColor = if (dark) Color(0xFF191D25) else Color.White,
+                        header = {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("N2", modifier = Modifier.padding(top = 16.dp), color = Blue, fontWeight = FontWeight.Bold)
+                                IconButton(onClick = { sidebarExpanded = false }) {
+                                    Icon(Icons.Default.ChevronLeft, contentDescription = "Tutup sidebar")
+                                }
+                            }
+                        }
+                    ) {
+                        listOf(
+                            "Home" to Icons.Default.Home,
+                            "Perangkat" to Icons.Default.Devices,
+                            "Log" to Icons.Default.ReceiptLong,
+                            "Akun" to Icons.Default.AccountCircle,
+                            "Setting" to Icons.Default.Settings
+                        ).forEach { (label, icon) ->
+                            NavigationRailItem(
+                                selected = page == label,
+                                onClick = { page = label; sidebarExpanded = false },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label) },
+                                alwaysShowLabel = true
+                            )
+                        }
                     }
                 }
                 Column(
@@ -168,6 +178,17 @@ fun N2App(
                         .fillMaxHeight()
                         .padding(horizontal = 14.dp)
                 ) {
+                if (page != "Home") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { sidebarExpanded = !sidebarExpanded }) {
+                            Icon(Icons.Default.Menu, contentDescription = if (sidebarExpanded) "Tutup sidebar" else "Buka sidebar")
+                        }
+                        Text(page, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
                 if (page == "Home") {
                     Row(
                         Modifier
@@ -176,13 +197,14 @@ fun N2App(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "N2 IOT",
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(onClick = { page = "Setting" }) {
-                            Icon(Icons.Default.AccountCircle, null)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { sidebarExpanded = !sidebarExpanded }) {
+                                Icon(Icons.Default.Menu, contentDescription = if (sidebarExpanded) "Tutup sidebar" else "Buka sidebar")
+                            }
+                            Text("N2 IOT", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { page = "Akun" }) {
+                            Icon(Icons.Default.AccountCircle, contentDescription = "Akun")
                         }
                     }
 
@@ -616,6 +638,7 @@ private fun AccountDialog(
     var port by remember(old) { mutableStateOf((old?.port ?: 8883).toString()) }
     var username by remember(old) { mutableStateOf(old?.username ?: "") }
     var password by remember(old) { mutableStateOf("") }
+    var showPassword by remember(old) { mutableStateOf(false) }
     var tls by remember(old) { mutableStateOf(old?.tls ?: true) }
     var error by remember { mutableStateOf("") }
     AlertDialog(
@@ -624,7 +647,20 @@ private fun AccountDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 @Composable fun field(label: String, value: String, change: (String) -> Unit, secret: Boolean = false) {
-                    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = change,
+                        label = { Text(label) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (secret && !showPassword) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                        trailingIcon = if (secret) ({
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Sembunyikan password" else "Lihat password")
+                            }
+                        }) else null
+                    )
                 }
                 field("Nama akun", name, { name = it })
                 field("Host broker", host, { host = it })
@@ -667,6 +703,7 @@ private fun ConnectionPage(
     var port by remember(s) { mutableStateOf(s.port.toString()) }
     var user by remember(s) { mutableStateOf(s.username) }
     var pass by remember(s) { mutableStateOf(s.password) }
+    var showPassword by remember(s) { mutableStateOf(false) }
     var tls by remember(s) { mutableStateOf(s.tls) }
 
     fun buildSettings(): MqttSettings? {
@@ -733,11 +770,17 @@ private fun ConnectionPage(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 singleLine = true,
-                visualTransformation = if (secret) {
+                visualTransformation = if (secret && !showPassword) {
                     androidx.compose.ui.text.input.PasswordVisualTransformation()
                 } else {
                     androidx.compose.ui.text.input.VisualTransformation.None
-                }
+                },
+                trailingIcon = if (secret) ({
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (showPassword) "Sembunyikan password" else "Lihat password")
+                    }
+                }) else null
             )
         }
 
