@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,18 +30,19 @@ class MainActivity:ComponentActivity(){ override fun onCreate(savedInstanceState
     setContent { N2App(db.tileDao(),store,mqtt) }
 } }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable fun N2App(dao:TileDao,store:SettingsStore,mqtt:MqttManager){
     val scope= rememberCoroutineScope(); val tiles by dao.observeAll().collectAsState(initial= emptyList()); val settings by store.settings.collectAsState(initial=MqttSettings())
     var page by remember { mutableStateOf("Home") }; var status by remember { mutableStateOf("Terputus") }; var locked by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Tile?>(null) }; var showForm by remember { mutableStateOf(false) }; var dark by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf<String>()) }; var toast by remember { mutableStateOf("") }
+    val currentTiles by rememberUpdatedState(tiles)
     LaunchedEffect(Unit) { if (dao.count()==0) { (1..4).forEach { i -> dao.insert(Tile(name="Channel $i", subTopic="novia/esp1/state/relay", jsonPath="$.ch$i", pubTopic="novia/esp1/cmd/relay", payloadOn="{\"ch$i\":1}", payloadOff="{\"ch$i\":0}")) } } }
     LaunchedEffect(tiles){ mqtt.setTopics(tiles.map{it.subTopic to it.qos}) }
     DisposableEffect(mqtt){ mqtt.onStatus={status=it}; mqtt.onMessage={topic,payload->
         logs=(listOf("IN  $topic  $payload")+logs).take(100)
         scope.launch { val json=runCatching{JsonParser.parseString(payload).asJsonObject}.getOrNull() ?: return@launch
-            tiles.forEach { tile -> val key=tile.jsonPath.removePrefix("$." ); val value=json.get(key)?.asInt; if(value!=null){ dao.update(tile.copy(isOn=value!=0)) } }
+            currentTiles.forEach { tile -> val key=tile.jsonPath.removePrefix("$." ); val value=json.get(key)?.asInt; if(value!=null){ dao.update(tile.copy(isOn=value!=0)) } }
         }
     }; onDispose { mqtt.onMessage=null; mqtt.onStatus=null } }
     MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=Blue) else lightColorScheme(primary=Blue)) {
@@ -52,9 +54,9 @@ class MainActivity:ComponentActivity(){ override fun onCreate(savedInstanceState
             Spacer(Modifier.height(16.dp))
             Card(shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=Color.Transparent),modifier=Modifier.fillMaxWidth()) { Column(Modifier.background(Brush.linearGradient(listOf(Blue,Cyan))).padding(20.dp)){ Text("esp1",color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold); Text(if(status.startsWith("Terhubung")) "Online" else "Offline",color=Color.White); Text("${tiles.count{it.isOn}} dari ${tiles.size} relay menyala",color=Color.White) } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){ Text("Relay",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold); TextButton(onClick={locked=!locked}){Icon(if(locked) Icons.Default.Lock else Icons.Default.LockOpen,null); Text(if(locked) "Terkunci" else "Kunci") } }
-            LazyVerticalGrid(columns=GridCells.Fixed(2),contentPadding=PaddingValues(bottom=90.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) { items(tiles,key={it.id}){ tile -> Card(shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=if(dark) Color(0xFF1B2029) else Color.White),modifier=Modifier.fillMaxWidth().combinedClickable(onClick={ if(!locked){ if(!mqtt.isConnected()) toast="MQTT belum terhubung" else scope.launch { runCatching{mqtt.publish(tile.pubTopic,if(tile.isOn)tile.payloadOff else tile.payloadOn,tile.qos,tile.retained); logs=(listOf("OUT ${tile.pubTopic}") + logs).take(100)}.onFailure{toast=it.message ?: "Gagal mengirim"} } } },onLongClick={if(!locked){editing=tile;showForm=true}})) { Column(Modifier.padding(16.dp)){ Box(Modifier.size(48.dp).background(if(tile.isOn) Blue.copy(alpha=.12f) else Color(0xFFF0F2F5),RoundedCornerShape(50)),contentAlignment=Alignment.Center){Icon(Icons.Default.Lightbulb,null,tint=if(tile.isOn)Blue else Color.Gray)}; Spacer(Modifier.height(12.dp)); Text(tile.name,fontWeight=FontWeight.Bold); Text(if(tile.isOn)"Menyala" else "Mati",color=if(tile.isOn)Mint else Color.Gray); Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){ Switch(checked=tile.isOn,onCheckedChange={ if(!locked){ if(!mqtt.isConnected())toast="MQTT belum terhubung" else scope.launch{runCatching{mqtt.publish(tile.pubTopic,if(tile.isOn)tile.payloadOff else tile.payloadOn,tile.qos,tile.retained)}.onFailure{toast=it.message ?: "Gagal"}} } }) } } } } }
+            LazyVerticalGrid(columns=GridCells.Fixed(2),contentPadding=PaddingValues(bottom=90.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) { items(tiles,key={it.id}){ tile -> Card(shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=if(dark) Color(0xFF1B2029) else Color.White),modifier=Modifier.fillMaxWidth().combinedClickable(onClick={ if(!locked && tile.publishEnabled){ if(!mqtt.isConnected()) toast="MQTT belum terhubung" else scope.launch { runCatching{mqtt.publish(tile.pubTopic,if(tile.isOn)tile.payloadOff else tile.payloadOn,tile.qos,tile.retained); logs=(listOf("OUT ${tile.pubTopic}") + logs).take(100)}.onFailure{toast=it.message ?: "Gagal mengirim"} } } },onLongClick={if(!locked){editing=tile;showForm=true}})) { Column(Modifier.padding(16.dp)){ Box(Modifier.size(48.dp).background(if(tile.isOn) Blue.copy(alpha=.12f) else Color(0xFFF0F2F5),RoundedCornerShape(50)),contentAlignment=Alignment.Center){Icon(Icons.Default.Lightbulb,null,tint=if(tile.isOn)Blue else Color.Gray)}; Spacer(Modifier.height(12.dp)); Text(tile.name,fontWeight=FontWeight.Bold); Text(if(tile.isOn)"Menyala" else "Mati",color=if(tile.isOn)Mint else Color.Gray); Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){ Switch(checked=tile.isOn,onCheckedChange={ if(!locked && tile.publishEnabled){ if(!mqtt.isConnected())toast="MQTT belum terhubung" else scope.launch{runCatching{mqtt.publish(tile.pubTopic,if(tile.isOn)tile.payloadOff else tile.payloadOn,tile.qos,tile.retained)}.onFailure{toast=it.message ?: "Gagal"}} } }) } } } } }
             FloatingActionButton(onClick={editing=null;showForm=true},containerColor=Blue,contentColor=Color.White,modifier=Modifier.align(Alignment.End)){Icon(Icons.Default.Add,null)}
-          } else if(page=="Setting") ConnectionPage(settings,{scope.launch{store.save(it)}},{scope.launch{runCatching{mqtt.connect(settings)}.onFailure{toast=it.message ?: "Gagal connect"}}},{mqtt.disconnect()})
+          } else if(page=="Setting") ConnectionPage(settings,{updated->scope.launch{store.save(updated)}},{updated->scope.launch{runCatching{mqtt.connect(updated)}.onFailure{toast=it.message ?: "Gagal connect"}}},{mqtt.disconnect()})
           else if(page=="Log") { Text("Log MQTT",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=20.dp)); logs.forEach{Text(it,modifier=Modifier.fillMaxWidth().padding(vertical=8.dp).background(if(dark)Color(0xFF202630) else Color.White,RoundedCornerShape(14.dp)).padding(12.dp))} }
           else { Text("Perangkat",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold); Text("esp1 · ${if(status.startsWith("Terhubung"))"Online" else "Offline"}") }
         }
@@ -64,12 +66,12 @@ class MainActivity:ComponentActivity(){ override fun onCreate(savedInstanceState
     }
 } 
 
-@Composable private fun ConnectionPage(s:MqttSettings,save:(MqttSettings)->Unit,connect:()->Unit,disconnect:()->Unit){
+@Composable private fun ConnectionPage(s:MqttSettings,save:(MqttSettings)->Unit,connect:(MqttSettings)->Unit,disconnect:()->Unit){
  var name by remember(s){mutableStateOf(s.name)}; var host by remember(s){mutableStateOf(s.host)}; var port by remember(s){mutableStateOf(s.port.toString())}; var user by remember(s){mutableStateOf(s.username)}; var pass by remember(s){mutableStateOf(s.password)}; var tls by remember(s){mutableStateOf(s.tls)}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){ Text("Koneksi MQTT",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
  @Composable fun field(label:String,value:String,on:(String)->Unit,secret:Boolean=false){Text(label,color=Color.Gray); OutlinedTextField(value,on,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),singleLine=true,visualTransformation=if(secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)}
  field("Nama koneksi",name,{name=it}); field("Host broker",host,{host=it}); field("Port",port,{port=it}); field("Username",user,{user=it}); field("Password",pass,{pass=it},true); Row(verticalAlignment=Alignment.CenterVertically){Checkbox(tls,{tls=it});Text("Enable SSL/TLS (disarankan)")}
- Button(onClick={save(s.copy(name=name,host=host,port=port.toIntOrNull()?:8883,username=user,password=pass,tls=tls))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Text("Simpan")}; Button(onClick=connect,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Text("Connect")}; OutlinedButton(onClick=disconnect,modifier=Modifier.fillMaxWidth()){Text("Disconnect")}
+ Button(onClick={save(s.copy(name=name,host=host,port=port.toIntOrNull()?:8883,username=user,password=pass,tls=tls))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Text("Simpan")}; Button(onClick={val updated=s.copy(name=name,host=host.trim(),port=port.toIntOrNull()?:8883,username=user,password=pass,tls=tls);save(updated);connect(updated)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Text("Connect")}; OutlinedButton(onClick=disconnect,modifier=Modifier.fillMaxWidth()){Text("Disconnect")}
  }
 }
 
