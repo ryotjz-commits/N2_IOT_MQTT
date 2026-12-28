@@ -22,6 +22,7 @@ import com.noviahome.iotmqtt.data.*
 import com.noviahome.iotmqtt.mqtt.MqttManager
 import com.google.gson.JsonParser
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 private val Blue = Color(0xFF2563EB)
 private val Cyan = Color(0xFF06B6D4)
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
         val mqtt = MqttManager(applicationContext)
 
         setContent {
-            N2App(db.tileDao(), store, mqtt)
+            N2App(db.tileDao(), db.mqttAccountDao(), store, mqtt)
         }
     }
 }
@@ -50,25 +51,53 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun N2App(
     dao: TileDao,
+    accountDao: MqttAccountDao,
     store: SettingsStore,
     mqtt: MqttManager
 ) {
     val scope = rememberCoroutineScope()
-    val tiles by dao.observeAll().collectAsState(initial = emptyList())
+    val allTiles by dao.observeAll().collectAsState(initial = emptyList())
+    val accounts by accountDao.observeAll().collectAsState(initial = emptyList())
     val settings by store.settings.collectAsState(initial = MqttSettings())
+    var activeAccountId by remember { mutableStateOf(DEFAULT_ACCOUNT_ID) }
+    val activeAccount = accounts.firstOrNull { it.id == activeAccountId }
+    val tiles = allTiles.filter { it.accountId == activeAccountId }
 
     var page by remember { mutableStateOf("Home") }
     var status by remember { mutableStateOf("Terputus") }
     var locked by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Tile?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<MqttAccount?>(null) }
+    var showAccountForm by remember { mutableStateOf(false) }
+    var gridColumns by remember { mutableIntStateOf(2) }
     var dark by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf<String>()) }
     var toast by remember { mutableStateOf("") }
 
     val currentTiles by rememberUpdatedState(tiles)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(settings) {
+        // Import legacy settings only after a broker host is available.
+        if (accountDao.count() == 0 && settings.host.isNotBlank()) {
+            val encrypted = runCatching { MqttCredentialCipher.encrypt(settings.password) }
+                .getOrElse { "" to "" }
+            accountDao.insert(
+                MqttAccount(
+                    id = DEFAULT_ACCOUNT_ID,
+                    name = settings.name.ifBlank { "EMQX Cloud" },
+                    host = settings.host,
+                    port = settings.port,
+                    username = settings.username,
+                    passwordCipherText = encrypted.first,
+                    passwordIv = encrypted.second,
+                    clientId = settings.clientId,
+                    tls = settings.tls,
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
         if (dao.count() == 0) {
             (1..4).forEach { i ->
                 dao.insert(
@@ -85,7 +114,7 @@ fun N2App(
         }
     }
 
-    LaunchedEffect(tiles) {
+    LaunchedEffect(activeAccountId, tiles) {
         mqtt.setTopics(tiles.map { it.subTopic to it.qos })
     }
 
@@ -139,6 +168,7 @@ fun N2App(
                         "Home" to Icons.Default.Home,
                         "Perangkat" to Icons.Default.Devices,
                         "Log" to Icons.Default.ReceiptLong,
+                        "Akun" to Icons.Default.AccountCircle,
                         "Setting" to Icons.Default.Settings
                     ).forEach { (label, icon) ->
                         NavigationBarItem(
@@ -175,6 +205,19 @@ fun N2App(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(activeAccount?.name ?: "Akun belum dipilih", fontWeight = FontWeight.SemiBold)
+                            Text(status, color = if (status.startsWith("Terhubung")) Mint else Color(0xFFDC5555))
+                        }
+                        TextButton(onClick = { page = "Akun" }) { Text("Ganti akun") }
+                    }
+                    /* status is shown with active account above */
+                    /*
                     Text(
                         status,
                         color = if (status.startsWith("Terhubung")) {
@@ -185,6 +228,7 @@ fun N2App(
                             Color(0xFFDC5555)
                         }
                     )
+                    */
 
                     Spacer(Modifier.height(16.dp))
 
@@ -223,10 +267,17 @@ fun N2App(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "Relay",
+                            "Perangkat",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            (1..3).forEach { count ->
+                                TextButton(onClick = { gridColumns = count }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                    Text("${count}x", color = if (gridColumns == count) Blue else Color.Gray)
+                                }
+                            }
+                        }
                         TextButton(onClick = { locked = !locked }) {
                             Icon(
                                 if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
@@ -237,7 +288,7 @@ fun N2App(
                     }
 
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = GridCells.Fixed(gridColumns),
                         contentPadding = PaddingValues(bottom = 90.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -355,6 +406,44 @@ fun N2App(
                     ) {
                         Icon(Icons.Default.Add, null)
                     }
+                } else if (page == "Akun") {
+                    AccountManagementPage(
+                        accounts = accounts,
+                        activeId = activeAccountId,
+                        connected = mqtt.isConnected(),
+                        onSelect = { id ->
+                            if (id != activeAccountId) {
+                                mqtt.disconnect()
+                                activeAccountId = id
+                                status = "Terputus"
+                                toast = "Akun dipilih. Tekan Hubungkan untuk memakai broker ini."
+                            }
+                        },
+                        onAdd = { editingAccount = null; showAccountForm = true },
+                        onEdit = { editingAccount = it; showAccountForm = true },
+                        onDelete = { account ->
+                            scope.launch {
+                                if (account.id == activeAccountId && mqtt.isConnected()) mqtt.disconnect()
+                                allTiles.filter { it.accountId == account.id }.forEach { dao.delete(it) }
+                                accountDao.deleteById(account.id)
+                                if (activeAccountId == account.id) activeAccountId = DEFAULT_ACCOUNT_ID
+                                toast = "Akun dan perangkat terkait dihapus"
+                            }
+                        },
+                        onConnect = { account ->
+                            scope.launch {
+                                runCatching {
+                                    val password = MqttCredentialCipher.decrypt(account.passwordCipherText, account.passwordIv)
+                                    val config = MqttSettings(account.name, account.host, account.port, account.username, password, account.clientId, account.tls)
+                                    mqtt.disconnect()
+                                    mqtt.setTopics(allTiles.filter { it.accountId == account.id }.map { it.subTopic to it.qos })
+                                    mqtt.connect(config)
+                                    activeAccountId = account.id
+                                }.onFailure { toast = it.message ?: "Gagal menghubungkan akun" }
+                            }
+                        },
+                        onMessage = { toast = it }
+                    )
                 } else if (page == "Setting") {
                     ConnectionPage(
                         settings,
@@ -415,9 +504,28 @@ fun N2App(
             }
         }
 
+        if (showAccountForm) {
+            AccountDialog(
+                old = editingAccount,
+                close = { showAccountForm = false; editingAccount = null },
+                save = { account ->
+                    scope.launch {
+                        runCatching {
+                            if (editingAccount == null) accountDao.insert(account) else accountDao.update(account)
+                        }.onSuccess {
+                            showAccountForm = false
+                            editingAccount = null
+                            toast = "Profil akun berhasil disimpan"
+                        }.onFailure { toast = it.message ?: "Gagal menyimpan akun" }
+                    }
+                }
+            )
+        }
+
         if (showForm) {
             TileDialog(
                 old = editing,
+                accountId = activeAccountId,
                 close = {
                     showForm = false
                     editing = null
@@ -470,6 +578,103 @@ fun N2App(
             )
         }
     }
+}
+
+@Composable
+private fun AccountManagementPage(
+    accounts: List<MqttAccount>,
+    activeId: String,
+    connected: Boolean,
+    onSelect: (String) -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (MqttAccount) -> Unit,
+    onDelete: (MqttAccount) -> Unit,
+    onConnect: (MqttAccount) -> Unit,
+    onMessage: (String) -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 30.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Akun MQTT", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Tambah akun") }
+        }
+        Text("Setiap akun memiliki daftar perangkat dan topic sendiri.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        accounts.forEach { account ->
+            val active = account.id == activeId
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { onSelect(account.id) },
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = if (active) Blue.copy(alpha = .08f) else MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(account.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text("${account.host}:${account.port}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (active) AssistChip(onClick = {}, label = { Text(if (connected) "Aktif · Online" else "Dipilih") })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onSelect(account.id); onConnect(account) }, modifier = Modifier.weight(1f)) { Text("Hubungkan") }
+                        OutlinedButton(onClick = { onEdit(account) }) { Text("Edit") }
+                        IconButton(onClick = { onDelete(account) }) { Icon(Icons.Default.DeleteOutline, "Hapus") }
+                    }
+                }
+            }
+        }
+        if (accounts.isEmpty()) Text("Belum ada akun MQTT. Tambahkan akun pertama.")
+    }
+}
+
+@Composable
+private fun AccountDialog(
+    old: MqttAccount?,
+    close: () -> Unit,
+    save: (MqttAccount) -> Unit
+) {
+    var name by remember(old) { mutableStateOf(old?.name ?: "Broker MQTT Baru") }
+    var host by remember(old) { mutableStateOf(old?.host ?: "") }
+    var port by remember(old) { mutableStateOf((old?.port ?: 8883).toString()) }
+    var username by remember(old) { mutableStateOf(old?.username ?: "") }
+    var password by remember(old) { mutableStateOf("") }
+    var tls by remember(old) { mutableStateOf(old?.tls ?: true) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(if (old == null) "Tambah akun MQTT" else "Edit akun MQTT") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun field(label: String, value: String, change: (String) -> Unit, secret: Boolean = false) {
+                    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+                }
+                field("Nama akun", name, { name = it })
+                field("Host broker", host, { host = it })
+                field("Port", port, { port = it })
+                field("Username", username, { username = it })
+                field(if (old == null) "Password" else "Password baru (kosongkan jika tetap)", password, { password = it }, true)
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(tls, { tls = it }); Text("Gunakan SSL/TLS") }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val cleanHost = host.trim().removePrefix("ssl://").removePrefix("mqtts://").removePrefix("tcp://").trimEnd('/')
+                val cleanPort = port.toIntOrNull()
+                if (name.isBlank() || cleanHost.isBlank() || cleanPort == null || cleanPort !in 1..65535) {
+                    error = "Nama, host, dan port (1–65535) wajib valid"
+                } else if (old == null && password.isBlank()) {
+                    error = "Password wajib diisi untuk akun baru"
+                } else {
+                    val secret = if (password.isNotBlank()) runCatching { MqttCredentialCipher.encrypt(password) }.getOrElse { error = it.message ?: "Gagal mengenkripsi password"; return@TextButton } else old!!.passwordCipherText to old.passwordIv
+                    val now = System.currentTimeMillis()
+                    save(MqttAccount(old?.id ?: UUID.randomUUID().toString(), name.trim(), cleanHost, cleanPort, username.trim(), secret.first, secret.second, old?.clientId ?: "n2iot-${UUID.randomUUID()}", tls, old?.createdAt ?: now, now))
+                }
+            }) { Text("Simpan") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Batal") } }
+    )
 }
 
 @Composable
@@ -614,6 +819,7 @@ private fun ConnectionPage(
 @Composable
 private fun TileDialog(
     old: Tile?,
+    accountId: String,
     close: () -> Unit,
     add: (Tile) -> Unit,
     update: (Tile) -> Unit,
@@ -677,7 +883,8 @@ private fun TileDialog(
                         pubTopic = pub,
                         payloadOn = on,
                         payloadOff = off,
-                        isOn = old?.isOn ?: false
+                        isOn = old?.isOn ?: false,
+                        accountId = old?.accountId ?: accountId
                     )
 
                     if (old == null) add(tile) else update(tile)
