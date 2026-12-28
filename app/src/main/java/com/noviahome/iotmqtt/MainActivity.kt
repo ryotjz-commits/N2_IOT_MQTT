@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
             applicationContext,
             AppDatabase::class.java,
             "n2iot.db"
-        ).build()
+        ).addMigrations(AppDatabase.MIGRATION_1_2).build()
 
         val store = SettingsStore(applicationContext)
         val mqtt = MqttManager(applicationContext)
