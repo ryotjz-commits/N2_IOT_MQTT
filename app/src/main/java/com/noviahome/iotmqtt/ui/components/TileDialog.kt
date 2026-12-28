@@ -104,5 +104,5 @@ fun TileDialog(
                 }
             }
         }
-    )
+    }
 }
