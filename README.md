@@ -28,3 +28,11 @@ Starter project native Kotlin + Jetpack Compose + Material 3, minSdk 24, package
 
 ## Konfigurasi EMQX
 Isi Host dengan hostname EMQX Cloud saja (tanpa `ssl://`), port 8883, username/password dari EMQX, dan TLS aktif. Pastikan ACL broker mengizinkan subscribe `novia/esp1/state/relay` dan publish `novia/esp1/cmd/relay`.
+
+## Multi-account UI foundation (stage 2)
+
+This update adds an MQTT account management screen backed by the `mqtt_accounts` Room table. Broker passwords are encrypted with Android Keystore AES/GCM before being stored. Each new tile is assigned to the currently selected account, and the dashboard filters tiles by that account. The account screen supports adding, editing, deleting, selecting, and connecting broker profiles. The dashboard also includes a 1/2/3-column layout selector.
+
+The existing single-broker DataStore settings are imported into the `default` account when a saved broker host is present. Existing device rows remain associated with `default` through the Room migration.
+
+Build with the repository GitHub Actions workflow (`gradle :app:assembleDebug`). This source update has not been verified with a full Android Gradle build in the authoring environment.
