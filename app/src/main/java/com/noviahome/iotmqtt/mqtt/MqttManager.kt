@@ -23,9 +23,10 @@ class MqttManager(context: Context) {
         topics.addAll(next)
         val active = client?.takeIf { it.isConnected } ?: return
         try {
-            val removed = previous.map { it.first }.filter { old -> next.none { it.first == old } }
+            // Treat a QoS change as a subscription replacement, not as an unchanged topic.
+            val removed = previous.filter { old -> next.none { it == old } }.map { it.first }.distinct()
             if (removed.isNotEmpty()) active.unsubscribe(removed.toTypedArray())
-            next.filter { candidate -> previous.none { it.first == candidate.first } }
+            next.filter { candidate -> previous.none { it == candidate } }
                 .forEach { (topic, qos) -> active.subscribe(topic, qos) }
         } catch (e: Exception) {
             Log.e("N2IOT", "Gagal memperbarui subscription MQTT", e)

@@ -36,3 +36,7 @@ This update adds an MQTT account management screen backed by the `mqtt_accounts`
 The existing single-broker DataStore settings are imported into the `default` account when a saved broker host is present. Existing device rows remain associated with `default` through the Room migration.
 
 Build with the repository GitHub Actions workflow (`gradle :app:assembleDebug`). This source update has not been verified with a full Android Gradle build in the authoring environment.
+
+## Dynamic tile foundation (Stage 5)
+
+See `STAGE_5_DYNAMIC_TILE_FOUNDATION.md` for the Room v4 tile configuration model, editor options, grid layout, MQTT status reconciliation, and compatibility notes. Dashboard tiles are user-configured; new tiles no longer assume a particular relay or device topic.

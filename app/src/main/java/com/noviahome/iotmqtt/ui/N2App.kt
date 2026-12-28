@@ -1,6 +1,7 @@
 package com.noviahome.iotmqtt.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +12,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -28,6 +33,7 @@ import com.noviahome.iotmqtt.mqtt.MqttManager
 import com.noviahome.iotmqtt.ui.components.TileDialog
 import com.google.gson.JsonParser
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 private val Blue = Color(0xFF2563EB)
@@ -52,12 +58,14 @@ fun N2App(
 
     var page by remember { mutableStateOf("Home") }
     var status by remember { mutableStateOf("Terputus") }
-    var locked by remember { mutableStateOf(false) }
+    var editMode by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+    var draggingTileId by remember { mutableStateOf<Long?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var editing by remember { mutableStateOf<Tile?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<MqttAccount?>(null) }
     var showAccountForm by remember { mutableStateOf(false) }
-    var gridColumns by remember { mutableIntStateOf(1) }
     var sidebarExpanded by remember { mutableStateOf(false) }
     var dark by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf<String>()) }
@@ -91,7 +99,7 @@ fun N2App(
     }
 
     LaunchedEffect(activeAccountId, tiles) {
-        mqtt.setTopics(tiles.map { it.subTopic to it.qos })
+        mqtt.setTopics(tiles.filter { it.subTopic.isNotBlank() }.map { it.subTopic to it.qos })
     }
 
     DisposableEffect(mqtt) {
@@ -108,19 +116,21 @@ fun N2App(
 
                 val json = runCatching {
                     JsonParser.parseString(payload).asJsonObject
-                }.getOrNull() ?: return@launch
+                }.getOrNull()
 
                 currentTiles.filter { it.subTopic == topic }.forEach { tile ->
-                    val value = readJsonPath(json, tile.jsonPath)
-                    if (value != null) {
-                        latestValues = latestValues + (tile.id to value)
-                        if (tile.widgetType == "SWITCH") {
-                            val numeric = value.toDoubleOrNull()
-                            val bool = value.equals("true", true) || value == "1"
-                            if (numeric != null || bool || value.equals("false", true) || value == "0") {
-                                dao.update(tile.copy(isOn = numeric?.let { it != 0.0 } ?: bool))
-                            }
-                        }
+                    val parsedValue = if (tile.jsonPath.isBlank()) payload.trim() else json?.let { readJsonPath(it, tile.jsonPath) }
+                    val value = parsedValue ?: payload.trim()
+                    latestValues = latestValues + (tile.id to value)
+                    if (tile.widgetType == "SWITCH") {
+                        val normalized = value.trim().trim('"', '\'')
+                        val isOn = if (tile.statusMatchMode == "CONTAINS") {
+                            normalized.contains(tile.payloadOn, ignoreCase = true)
+                        } else normalized == tile.payloadOn.trim().trim('"', '\'')
+                        val isOff = if (tile.statusMatchMode == "CONTAINS") {
+                            normalized.contains(tile.payloadOff, ignoreCase = true)
+                        } else normalized == tile.payloadOff.trim().trim('"', '\'')
+                        if (isOn || isOff) dao.update(tile.copy(isOn = isOn))
                     }
                 }
             }
@@ -256,19 +266,10 @@ fun N2App(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            (1..3).forEach { count ->
-                                TextButton(onClick = { gridColumns = count }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                                    Text("${count}x", color = if (gridColumns == count) Blue else Color.Gray)
-                                }
-                            }
-                        }
-                        TextButton(onClick = { locked = !locked }) {
-                            Icon(
-                                if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                null
-                            )
-                            Text(if (locked) "Terkunci" else "Kunci")
+                        FilledTonalButton(onClick = { editMode = !editMode }) {
+                            Icon(if (editMode) Icons.Default.Check else Icons.Default.Edit, null)
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (editMode) "Simpan perubahan" else "Edit dashboard")
                         }
                     }
 
@@ -283,41 +284,78 @@ fun N2App(
                         }
                     }
 
+                    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    val columnCount = if (maxWidth < 600.dp) 2 else 4
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(gridColumns),
+                        modifier = Modifier.fillMaxSize(),
+                        state = gridState,
+                        columns = GridCells.Fixed(columnCount),
                         contentPadding = PaddingValues(bottom = 90.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(tiles, key = { it.id }) { tile ->
+                        items(tiles, key = { it.id }, span = { tile -> GridItemSpan(tile.columnSpan.coerceIn(1, columnCount)) }) { tile ->
+                            val tileAccent by animateColorAsState(if (tile.isOn) Color(tile.colorOn.toInt()) else Color(tile.colorOff.toInt()), label = "tile-status-color")
+                            val tileBackground by animateColorAsState(
+                                if (tile.isOn) Color(tile.colorOn.toInt()).copy(alpha = if (dark) .24f else .11f)
+                                else Color(tile.colorOff.toInt()).copy(alpha = if (dark) .20f else .07f),
+                                label = "tile-background-color"
+                            )
                             Card(
                                 shape = RoundedCornerShape(24.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (dark) {
-                                        Color(0xFF1B2029)
-                                    } else {
-                                        Color.White
-                                    }
-                                ),
+                                colors = CardDefaults.cardColors(containerColor = tileBackground),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = if (tile.rowSpan >= 2) 290.dp else 150.dp)
+                                    .graphicsLayer {
+                                        if (draggingTileId == tile.id) {
+                                            translationX = dragOffset.x
+                                            translationY = dragOffset.y
+                                            scaleX = 1.035f; scaleY = 1.035f
+                                        }
+                                    }
+                                    .pointerInput(tile.id, editMode) {
+                                        if (editMode) detectDragGesturesAfterLongPress(
+                                            onDragStart = { draggingTileId = tile.id; dragOffset = Offset.Zero },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                dragOffset += amount
+                                                val currentInfo = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == tile.id }
+                                                if (currentInfo != null) {
+                                                    val centerX = currentInfo.offset.x + currentInfo.size.width / 2 + dragOffset.x
+                                                    val centerY = currentInfo.offset.y + currentInfo.size.height / 2 + dragOffset.y
+                                                    val target = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                                        centerX >= info.offset.x && centerX <= info.offset.x + info.size.width && centerY >= info.offset.y && centerY <= info.offset.y + info.size.height
+                                                    }
+                                                    val from = currentTiles.indexOfFirst { it.id == tile.id }
+                                                    val to = target?.let { info -> currentTiles.indexOfFirst { it.id == info.key } } ?: -1
+                                                    if (from >= 0 && to >= 0 && from != to) {
+                                                        val reordered = currentTiles.toMutableList().apply { add(to, removeAt(from)) }
+                                                        scope.launch { reordered.forEachIndexed { index, item -> if (item.positionIndex != index) dao.update(item.copy(positionIndex = index)) } }
+                                                        dragOffset = Offset.Zero
+                                                    }
+                                                }
+                                            },
+                                            onDragEnd = { draggingTileId = null; dragOffset = Offset.Zero },
+                                            onDragCancel = { draggingTileId = null; dragOffset = Offset.Zero }
+                                        )
+                                    }
                                     .combinedClickable(
                                         onClick = {
-                                            if (!locked && tile.widgetType == "SWITCH" && tile.publishEnabled) {
+                                            if (!editMode && tile.widgetType in listOf("SWITCH", "BUTTON") && tile.publishEnabled && status.startsWith("Terhubung")) {
                                                 if (!mqtt.isConnected()) {
                                                     toast = "MQTT belum terhubung"
                                                 } else {
                                                     scope.launch {
                                                         runCatching {
-                                                            mqtt.publish(
-                                                                tile.pubTopic,
-                                                                if (tile.isOn) tile.payloadOff else tile.payloadOn,
-                                                                tile.qos,
-                                                                tile.retained
-                                                            )
-                                                            logs = (
-                                                                listOf("OUT ${tile.pubTopic}") + logs
-                                                            ).take(100)
+                                                            if (tile.widgetType == "BUTTON") {
+                                                                mqtt.publish(tile.pubTopic, tile.payloadOn, tile.qos, tile.retained)
+                                                                delay(250)
+                                                                if (tile.payloadOff.isNotBlank()) mqtt.publish(tile.pubTopic, tile.payloadOff, tile.qos, tile.retained)
+                                                            } else {
+                                                                mqtt.publish(tile.pubTopic, if (tile.isOn) tile.payloadOff else tile.payloadOn, tile.qos, tile.retained)
+                                                            }
+                                                            logs = (listOf("OUT ${tile.pubTopic}") + logs).take(100)
                                                         }.onFailure {
                                                             toast = it.message ?: "Gagal mengirim"
                                                         }
@@ -325,36 +363,39 @@ fun N2App(
                                                 }
                                             }
                                         },
-                                        onLongClick = {
-                                            if (!locked) {
-                                                editing = tile
-                                                showForm = true
-                                            }
-                                        }
+                                        onLongClick = { }
                                     )
                             ) {
                                 Column(Modifier.padding(16.dp)) {
+                                    if (editMode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.DragIndicator, "Geser untuk mengurutkan", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row {
+                                            IconButton(onClick = { editing = tile; showForm = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Edit, "Edit tile", modifier = Modifier.size(17.dp)) }
+                                            IconButton(onClick = { scope.launch { dao.insert(tile.copy(id = 0, name = "${tile.name} (salinan)", positionIndex = (tiles.maxOfOrNull { it.positionIndex } ?: -1) + 1)) } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, "Duplikat tile", modifier = Modifier.size(17.dp)) }
+                                            IconButton(onClick = { scope.launch { dao.delete(tile) } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.DeleteOutline, "Hapus tile", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp)) }
+                                        }
+                                    }
                                     Box(
                                         Modifier
                                             .size(48.dp)
                                             .background(
-                                                if (tile.isOn) Blue.copy(alpha = .12f)
-                                                else Color(0xFFF0F2F5),
+                                                if (tile.isOn) Color(tile.colorOn.toInt()).copy(alpha = .16f)
+                                                else Color(tile.colorOff.toInt()).copy(alpha = .14f),
                                                 RoundedCornerShape(50)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            when (tile.widgetType) {
-                                                "SENSOR" -> Icons.Default.Thermostat
-                                                "DIMMER" -> Icons.Default.Tune
-                                                "GAUGE" -> Icons.Default.Speed
-                                                "CHART" -> Icons.Default.ShowChart
-                                                "TIMER" -> Icons.Default.Timer
-                                                else -> Icons.Default.Lightbulb
-                                            },
-                                            null,
-                                            tint = if (tile.isOn) Blue else Color.Gray
+                                            when (tile.iconKey) {
+                                                "power" -> Icons.Default.Power; "thermostat" -> Icons.Default.Thermostat
+                                                "water" -> Icons.Default.WaterDrop; "door" -> Icons.Default.DoorFront
+                                                "fan" -> Icons.Default.Air; "bolt" -> Icons.Default.Bolt
+                                                "sensor" -> Icons.Default.Sensors; "camera" -> Icons.Default.CameraAlt
+                                                "router" -> Icons.Default.Router; "speed" -> Icons.Default.Speed
+                                                "tune" -> Icons.Default.Tune; "chart" -> Icons.Default.ShowChart
+                                                "timer" -> Icons.Default.Timer; "lock" -> Icons.Default.Lock
+                                                "wifi" -> Icons.Default.Wifi; else -> Icons.Default.Lightbulb
+                                            }, null, tint = if (tile.isOn) Color(tile.colorOn.toInt()) else Color(tile.colorOff.toInt())
                                         )
                                     }
 
@@ -366,7 +407,7 @@ fun N2App(
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                             Switch(
                                                 checked = tile.isOn,
-                                                enabled = !locked && tile.publishEnabled,
+                                                enabled = !editMode && tile.publishEnabled && status.startsWith("Terhubung"),
                                                 onCheckedChange = { desired ->
                                                     if (!mqtt.isConnected()) toast = "MQTT belum terhubung"
                                                     else scope.launch {
@@ -376,6 +417,16 @@ fun N2App(
                                                 }
                                             )
                                         }
+                                    } else if (tile.widgetType == "BUTTON") {
+                                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                                            Text("Tekan untuk menjalankan", modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                        }
+                                    } else if (tile.widgetType == "SLIDER") {
+                                        val sliderValue = latestValues[tile.id]?.toFloatOrNull() ?: tile.minValue
+                                        Text("${sliderValue} ${tile.unit}".trim(), style = MaterialTheme.typography.titleMedium)
+                                        Slider(value = sliderValue.coerceIn(tile.minValue, tile.maxValue), onValueChange = { value ->
+                                            if (mqtt.isConnected() && tile.publishEnabled) scope.launch { runCatching { mqtt.publish(tile.pubTopic, value.toString(), tile.qos, tile.retained) }.onFailure { toast = it.message ?: "Gagal" } }
+                                        }, valueRange = tile.minValue..tile.maxValue, enabled = !editMode && tile.publishEnabled && mqtt.isConnected())
                                     } else {
                                         val value = latestValues[tile.id]
                                         Text(value?.let { "$it ${tile.unit}".trim() } ?: "Menunggu data…", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
@@ -384,6 +435,7 @@ fun N2App(
                                 }
                             }
                         }
+                    }
                     }
 
                 } else if (page == "Akun") {
@@ -579,6 +631,7 @@ fun N2App(
             TileDialog(
                 old = editing,
                 accountId = activeAccountId,
+                nextPosition = (tiles.maxOfOrNull { it.positionIndex } ?: -1) + 1,
                 close = {
                     showForm = false
                     editing = null
@@ -614,6 +667,12 @@ fun N2App(
                         } catch (e: Exception) {
                             toast = e.message ?: "Gagal menghapus tile"
                         }
+                    }
+                },
+                duplicate = { tile ->
+                    scope.launch {
+                        dao.insert(tile.copy(id = 0, name = "${tile.name} (salinan)", positionIndex = (tiles.maxOfOrNull { it.positionIndex } ?: -1) + 1))
+                        showForm = false; editing = null
                     }
                 }
             )

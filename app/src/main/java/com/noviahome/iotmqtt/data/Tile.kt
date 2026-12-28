@@ -27,17 +27,25 @@ data class Tile(
     @ColumnInfo(defaultValue = "'esp1'") val deviceId: String = "esp1",
     @ColumnInfo(defaultValue = "''") val unit: String = "",
     @ColumnInfo(defaultValue = "0") val minValue: Float = 0f,
-    @ColumnInfo(defaultValue = "100") val maxValue: Float = 100f
+    @ColumnInfo(defaultValue = "100") val maxValue: Float = 100f,
+    // User-configurable visual and layout properties (Room migration 3 -> 4).
+    @ColumnInfo(defaultValue = "'lightbulb'") val iconKey: String = "lightbulb",
+    @ColumnInfo(defaultValue = "4280640491") val colorOn: Long = 0xFF2563EB,
+    @ColumnInfo(defaultValue = "4284773515") val colorOff: Long = 0xFF64748B,
+    @ColumnInfo(defaultValue = "1") val columnSpan: Int = 1,
+    @ColumnInfo(defaultValue = "1") val rowSpan: Int = 1,
+    @ColumnInfo(defaultValue = "0") val positionIndex: Int = 0,
+    @ColumnInfo(defaultValue = "'EXACT'") val statusMatchMode: String = "EXACT"
 )
 
 const val DEFAULT_ACCOUNT_ID = "default"
 
 @Dao
 interface TileDao {
-    @Query("SELECT * FROM tiles ORDER BY id")
+    @Query("SELECT * FROM tiles ORDER BY positionIndex, id")
     fun observeAll(): Flow<List<Tile>>
 
-    @Query("SELECT * FROM tiles WHERE accountId = :accountId ORDER BY id")
+    @Query("SELECT * FROM tiles WHERE accountId = :accountId ORDER BY positionIndex, id")
     fun observeByAccount(accountId: String): Flow<List<Tile>>
 
     @Insert
@@ -49,6 +57,9 @@ interface TileDao {
     @Delete
     suspend fun delete(tile: Tile)
 
+    @Query("SELECT MAX(positionIndex) FROM tiles WHERE accountId = :accountId")
+    suspend fun maxPosition(accountId: String): Int?
+
     @Query("SELECT COUNT(*) FROM tiles")
     suspend fun count(): Int
 
@@ -58,7 +69,7 @@ interface TileDao {
 
 @Database(
     entities = [Tile::class, MqttAccount::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -93,6 +104,18 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE tiles ADD COLUMN unit TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE tiles ADD COLUMN minValue REAL NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE tiles ADD COLUMN maxValue REAL NOT NULL DEFAULT 100")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tiles ADD COLUMN iconKey TEXT NOT NULL DEFAULT 'lightbulb'")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN colorOn INTEGER NOT NULL DEFAULT 4280640491")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN colorOff INTEGER NOT NULL DEFAULT 4284773515")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN columnSpan INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN rowSpan INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN positionIndex INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN statusMatchMode TEXT NOT NULL DEFAULT 'EXACT'")
             }
         }
     }
