@@ -1,6 +1,13 @@
 package com.noviahome.iotmqtt.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -142,40 +149,10 @@ fun N2App(
                 ) { Icon(Icons.Default.Add, contentDescription = "Tambah tile") }
             }
         ) { pad ->
-            Row(Modifier.fillMaxSize().padding(pad)) {
-                if (sidebarExpanded) {
-                    NavigationRail(
-                        containerColor = if (dark) Color(0xFF191D25) else Color.White,
-                        header = {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("N2", modifier = Modifier.padding(top = 16.dp), color = Blue, fontWeight = FontWeight.Bold)
-                                IconButton(onClick = { sidebarExpanded = false }) {
-                                    Icon(Icons.Default.ChevronLeft, contentDescription = "Tutup sidebar")
-                                }
-                            }
-                        }
-                    ) {
-                        listOf(
-                            "Home" to Icons.Default.Home,
-                            "Perangkat" to Icons.Default.Devices,
-                            "Log" to Icons.Default.ReceiptLong,
-                            "Akun" to Icons.Default.AccountCircle,
-                            "Setting" to Icons.Default.Settings
-                        ).forEach { (label, icon) ->
-                            NavigationRailItem(
-                                selected = page == label,
-                                onClick = { page = label; sidebarExpanded = false },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label) },
-                                alwaysShowLabel = true
-                            )
-                        }
-                    }
-                }
+            Box(Modifier.fillMaxSize().padding(pad)) {
                 Column(
                     Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+                        .fillMaxSize()
                         .padding(horizontal = 14.dp)
                 ) {
                 if (page != "Home") {
@@ -201,6 +178,11 @@ fun N2App(
                             IconButton(onClick = { sidebarExpanded = !sidebarExpanded }) {
                                 Icon(Icons.Default.Menu, contentDescription = if (sidebarExpanded) "Tutup sidebar" else "Buka sidebar")
                             }
+                            Box(
+                                Modifier.size(38.dp).background(Brush.linearGradient(listOf(Blue, Cyan)), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Icons.Default.Hub, contentDescription = "Identitas N2 IOT", tint = Color.White, modifier = Modifier.size(23.dp)) }
+                            Spacer(Modifier.width(10.dp))
                             Text("N2 IOT", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                         }
                         IconButton(onClick = { page = "Akun" }) {
@@ -499,7 +481,79 @@ fun N2App(
                         "esp1 · ${if (status.startsWith("Terhubung")) "Online" else "Offline"}"
                     )
                 }
-            }
+                }
+                AnimatedVisibility(
+                    visible = sidebarExpanded,
+                    enter = slideInHorizontally(animationSpec = tween(280, easing = FastOutSlowInEasing), initialOffsetX = { -it }) + fadeIn(animationSpec = tween(220)),
+                    exit = slideOutHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing), targetOffsetX = { -it }) + fadeOut(animationSpec = tween(200)),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    Row(Modifier.fillMaxSize()) {
+                        Surface(
+                            modifier = Modifier
+                                .widthIn(min = 250.dp, max = 292.dp)
+                                .fillMaxHeight(),
+                            color = if (dark) Color(0xFF171D28) else Color.White,
+                            shadowElevation = 18.dp,
+                            shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+                        ) {
+                            Column(Modifier.fillMaxSize().padding(18.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(bottom = 22.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier.size(46.dp).background(
+                                                Brush.linearGradient(listOf(Blue, Cyan)),
+                                                RoundedCornerShape(15.dp)
+                                            ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Hub, contentDescription = "Identitas N2 IOT", tint = Color.White, modifier = Modifier.size(27.dp))
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column {
+                                            Text("N2 IOT", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
+                                            Text("Smart Device Control", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    IconButton(onClick = { sidebarExpanded = false }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Tutup sidebar")
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Spacer(Modifier.height(14.dp))
+                                listOf(
+                                    "Home" to Icons.Default.Home,
+                                    "Perangkat" to Icons.Default.Devices,
+                                    "Log" to Icons.Default.ReceiptLong,
+                                    "Akun" to Icons.Default.AccountCircle,
+                                    "Setting" to Icons.Default.Settings
+                                ).forEach { (label, icon) ->
+                                    NavigationDrawerItem(
+                                        label = { Text(label, fontWeight = if (page == label) FontWeight.Bold else FontWeight.Normal) },
+                                        selected = page == label,
+                                        onClick = { page = label; sidebarExpanded = false },
+                                        icon = { Icon(icon, contentDescription = label) },
+                                        modifier = Modifier.padding(vertical = 3.dp),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Text("N2 IOT  •  MQTT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color.Black.copy(alpha = 0.38f))
+                                .clickable { sidebarExpanded = false }
+                        )
+                    }
+                }
             }
         }
 
