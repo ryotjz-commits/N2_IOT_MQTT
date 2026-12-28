@@ -359,15 +359,28 @@ fun N2App(
                     ConnectionPage(
                         settings,
                         save = { updated ->
-                            scope.launch { store.save(updated) }
+                            scope.launch {
+                                runCatching { store.save(updated) }
+                                    .onSuccess { toast = "Pengaturan MQTT berhasil disimpan" }
+                                    .onFailure { toast = it.message ?: "Gagal menyimpan pengaturan" }
+                            }
                         },
                         connect = { updated ->
                             scope.launch {
-                                runCatching { mqtt.connect(updated) }
-                                    .onFailure { toast = it.message ?: "Gagal connect" }
+                                toast = "Menghubungkan ke broker MQTT..."
+                                runCatching {
+                                    store.save(updated)
+                                    mqtt.connect(updated)
+                                }.onFailure {
+                                    toast = it.message ?: "Gagal menghubungkan MQTT"
+                                }
                             }
                         },
-                        disconnect = { mqtt.disconnect() }
+                        disconnect = {
+                            mqtt.disconnect()
+                            toast = "Perintah disconnect dijalankan"
+                        },
+                        message = { toast = it }
                     )
                 } else if (page == "Log") {
                     Text(
@@ -464,7 +477,8 @@ private fun ConnectionPage(
     s: MqttSettings,
     save: (MqttSettings) -> Unit,
     connect: (MqttSettings) -> Unit,
-    disconnect: () -> Unit
+    disconnect: () -> Unit,
+    message: (String) -> Unit
 ) {
     var name by remember(s) { mutableStateOf(s.name) }
     var host by remember(s) { mutableStateOf(s.host) }
@@ -473,17 +487,54 @@ private fun ConnectionPage(
     var pass by remember(s) { mutableStateOf(s.password) }
     var tls by remember(s) { mutableStateOf(s.tls) }
 
+    fun buildSettings(): MqttSettings? {
+        val cleanHost = host.trim()
+        val cleanPort = port.trim().toIntOrNull()
+
+        if (cleanHost.isBlank()) {
+            message("Host broker wajib diisi")
+            return null
+        }
+        if (cleanPort == null || cleanPort !in 1..65535) {
+            message("Port harus berupa angka antara 1 sampai 65535")
+            return null
+        }
+        if (user.isBlank()) {
+            message("Username MQTT wajib diisi")
+            return null
+        }
+        if (pass.isBlank()) {
+            message("Password MQTT wajib diisi")
+            return null
+        }
+
+        return s.copy(
+            name = name.trim().ifBlank { "Novia" },
+            host = cleanHost.removePrefix("ssl://").removePrefix("mqtts://")
+                .removePrefix("tcp://").removeSuffix("/"),
+            port = cleanPort,
+            username = user.trim(),
+            password = pass,
+            tls = tls
+        )
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = 20.dp),
+            .imePadding()
+            .padding(top = 20.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             "Koneksi MQTT",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Masukkan alamat broker EMQX dan kredensial MQTT.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         @Composable
@@ -516,53 +567,47 @@ private fun ConnectionPage(
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = tls, onCheckedChange = { tls = it })
-            Text("Enable SSL/TLS (disarankan)")
+            Text("Enable SSL/TLS")
         }
 
         Button(
             onClick = {
-                save(
-                    s.copy(
-                        name = name,
-                        host = host.trim(),
-                        port = port.toIntOrNull() ?: 8883,
-                        username = user,
-                        password = pass,
-                        tls = tls
-                    )
-                )
+                buildSettings()?.let(save)
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Text("Simpan")
+            Text("Simpan pengaturan")
         }
 
         Button(
             onClick = {
-                val updated = s.copy(
-                    name = name,
-                    host = host.trim(),
-                    port = port.toIntOrNull() ?: 8883,
-                    username = user,
-                    password = pass,
-                    tls = tls
-                )
-                save(updated)
-                connect(updated)
+                buildSettings()?.let(connect)
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Text("Connect")
+            Text("Simpan & Connect")
         }
 
         OutlinedButton(
             onClick = disconnect,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
         ) {
             Text("Disconnect")
         }
+
+        Text(
+            "Untuk EMQX Cloud umumnya gunakan port 8883 dengan SSL/TLS aktif. Host diisi nama domain broker saja, tanpa https:// atau mqtts://.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
