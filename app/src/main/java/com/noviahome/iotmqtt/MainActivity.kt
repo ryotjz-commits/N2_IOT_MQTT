@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
             applicationContext,
             AppDatabase::class.java,
             "n2iot.db"
-        ).addMigrations(AppDatabase.MIGRATION_1_2).build()
+        ).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
 
         val store = SettingsStore(applicationContext)
         val mqtt = MqttManager(applicationContext)
@@ -74,6 +74,7 @@ fun N2App(
     var dark by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf<String>()) }
     var toast by remember { mutableStateOf("") }
+    var latestValues by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
 
     val currentTiles by rememberUpdatedState(tiles)
 
@@ -98,20 +99,7 @@ fun N2App(
                 )
             )
         }
-        if (dao.count() == 0) {
-            (1..4).forEach { i ->
-                dao.insert(
-                    Tile(
-                        name = "Channel $i",
-                        subTopic = "novia/esp1/state/relay",
-                        jsonPath = "$.ch$i",
-                        pubTopic = "novia/esp1/cmd/relay",
-                        payloadOn = "{\"ch$i\":1}",
-                        payloadOff = "{\"ch$i\":0}"
-                    )
-                )
-            }
-        }
+        // Dashboard intentionally starts empty. Users add only the widgets they need.
     }
 
     LaunchedEffect(activeAccountId, tiles) {
@@ -134,11 +122,17 @@ fun N2App(
                     JsonParser.parseString(payload).asJsonObject
                 }.getOrNull() ?: return@launch
 
-                currentTiles.forEach { tile ->
-                    val key = tile.jsonPath.removePrefix("$.")
-                    val value = json.get(key)?.asInt
+                currentTiles.filter { it.subTopic == topic }.forEach { tile ->
+                    val value = readJsonPath(json, tile.jsonPath)
                     if (value != null) {
-                        dao.update(tile.copy(isOn = value != 0))
+                        latestValues = latestValues + (tile.id to value)
+                        if (tile.widgetType == "SWITCH") {
+                            val numeric = value.toDoubleOrNull()
+                            val bool = value.equals("true", true) || value == "1"
+                            if (numeric != null || bool || value.equals("false", true) || value == "0") {
+                                dao.update(tile.copy(isOn = numeric?.let { it != 0.0 } ?: bool))
+                            }
+                        }
                     }
                 }
             }
@@ -255,7 +249,7 @@ fun N2App(
                                 color = Color.White
                             )
                             Text(
-                                "${tiles.count { it.isOn }} dari ${tiles.size} relay menyala",
+                                "${tiles.size} komponen dashboard",
                                 color = Color.White
                             )
                         }
@@ -287,6 +281,17 @@ fun N2App(
                         }
                     }
 
+                    if (tiles.isEmpty()) {
+                        Card(Modifier.fillMaxWidth().padding(top = 12.dp), colors = CardDefaults.cardColors(containerColor = if (dark) Color(0xFF1B2029) else Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Default.DashboardCustomize, null, tint = Blue, modifier = Modifier.size(42.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text("Dashboard masih kosong", fontWeight = FontWeight.Bold)
+                                Text("Tambahkan komponen pertama melalui tombol +", color = Color.Gray)
+                            }
+                        }
+                    }
+
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(gridColumns),
                         contentPadding = PaddingValues(bottom = 90.dp),
@@ -307,7 +312,7 @@ fun N2App(
                                     .fillMaxWidth()
                                     .combinedClickable(
                                         onClick = {
-                                            if (!locked && tile.publishEnabled) {
+                                            if (!locked && tile.widgetType == "SWITCH" && tile.publishEnabled) {
                                                 if (!mqtt.isConnected()) {
                                                     toast = "MQTT belum terhubung"
                                                 } else {
@@ -349,7 +354,14 @@ fun N2App(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            Icons.Default.Lightbulb,
+                                            when (tile.widgetType) {
+                                                "SENSOR" -> Icons.Default.Thermostat
+                                                "DIMMER" -> Icons.Default.Tune
+                                                "GAUGE" -> Icons.Default.Speed
+                                                "CHART" -> Icons.Default.ShowChart
+                                                "TIMER" -> Icons.Default.Timer
+                                                else -> Icons.Default.Lightbulb
+                                            },
                                             null,
                                             tint = if (tile.isOn) Blue else Color.Gray
                                         )
@@ -357,38 +369,26 @@ fun N2App(
 
                                     Spacer(Modifier.height(12.dp))
                                     Text(tile.name, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        if (tile.isOn) "Menyala" else "Mati",
-                                        color = if (tile.isOn) Mint else Color.Gray
-                                    )
-
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
-                                    ) {
-                                        Switch(
-                                            checked = tile.isOn,
-                                            onCheckedChange = {
-                                                if (!locked && tile.publishEnabled) {
-                                                    if (!mqtt.isConnected()) {
-                                                        toast = "MQTT belum terhubung"
-                                                    } else {
-                                                        scope.launch {
-                                                            runCatching {
-                                                                mqtt.publish(
-                                                                    tile.pubTopic,
-                                                                    if (tile.isOn) tile.payloadOff else tile.payloadOn,
-                                                                    tile.qos,
-                                                                    tile.retained
-                                                                )
-                                                            }.onFailure {
-                                                                toast = it.message ?: "Gagal"
-                                                            }
-                                                        }
+                                    Text(tile.widgetType, color = Blue, style = MaterialTheme.typography.labelSmall)
+                                    if (tile.widgetType == "SWITCH") {
+                                        Text(if (tile.isOn) "Menyala" else "Mati", color = if (tile.isOn) Mint else Color.Gray)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            Switch(
+                                                checked = tile.isOn,
+                                                enabled = !locked && tile.publishEnabled,
+                                                onCheckedChange = { desired ->
+                                                    if (!mqtt.isConnected()) toast = "MQTT belum terhubung"
+                                                    else scope.launch {
+                                                        runCatching { mqtt.publish(tile.pubTopic, if (desired) tile.payloadOn else tile.payloadOff, tile.qos, tile.retained) }
+                                                            .onFailure { toast = it.message ?: "Gagal" }
                                                     }
                                                 }
-                                            }
-                                        )
+                                            )
+                                        }
+                                    } else {
+                                        val value = latestValues[tile.id]
+                                        Text(value?.let { "$it ${tile.unit}".trim() } ?: "Menunggu data…", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                                        Text("${tile.deviceId} • ${tile.subTopic}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                                     }
                                 }
                             }
@@ -816,6 +816,25 @@ private fun ConnectionPage(
     }
 }
 
+private fun readJsonPath(root: com.google.gson.JsonElement, path: String): String? = runCatching {
+    val normalized = path.trim().removePrefix("$").removePrefix(".")
+    if (normalized.isBlank()) return@runCatching root.toString()
+    var current = root
+    for (part in normalized.split('.')) {
+        current = if (part.contains('[')) {
+            val name = part.substringBefore('[')
+            val index = part.substringAfter('[').substringBefore(']').toIntOrNull() ?: return@runCatching null
+            val arrayOrObject = if (name.isNotEmpty()) current.asJsonObject.get(name) else current
+            if (arrayOrObject == null || !arrayOrObject.isJsonArray || index !in 0 until arrayOrObject.asJsonArray.size()) return@runCatching null
+            arrayOrObject.asJsonArray.get(index)
+        } else {
+            if (!current.isJsonObject) return@runCatching null
+            current.asJsonObject.get(part) ?: return@runCatching null
+        }
+    }
+    if (current.isJsonNull) null else if (current.isJsonPrimitive) current.asString else current.toString()
+}.getOrNull()
+
 @Composable
 private fun TileDialog(
     old: Tile?,
@@ -832,6 +851,8 @@ private fun TileDialog(
     var on by remember(old) { mutableStateOf(old?.payloadOn ?: "{\"ch1\":1}") }
     var off by remember(old) { mutableStateOf(old?.payloadOff ?: "{\"ch1\":0}") }
     var enabled by remember(old) { mutableStateOf(old?.publishEnabled ?: true) }
+    var widgetType by remember(old) { mutableStateOf(old?.widgetType ?: "SWITCH") }
+    var unit by remember(old) { mutableStateOf(old?.unit ?: "") }
 
     AlertDialog(
         onDismissRequest = close,
@@ -855,6 +876,17 @@ private fun TileDialog(
                 }
 
                 field("Nama", name, { name = it })
+                Text("Jenis komponen")
+                var typeMenu by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { typeMenu = true }) { Text(widgetType) }
+                    DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
+                        listOf("SWITCH", "SENSOR", "DIMMER", "GAUGE", "CHART", "TIMER").forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = { widgetType = option; typeMenu = false })
+                        }
+                    }
+                }
+                field("Unit (mis. °C, %, V)", unit, { unit = it })
                 field("Topic subscribe", sub, { sub = it })
                 field("Extract JSON path", path, { path = it })
 
@@ -884,7 +916,10 @@ private fun TileDialog(
                         payloadOn = on,
                         payloadOff = off,
                         isOn = old?.isOn ?: false,
-                        accountId = old?.accountId ?: accountId
+                        accountId = old?.accountId ?: accountId,
+                        widgetType = widgetType,
+                        deviceId = sub.substringAfter("novia/").substringBefore("/"),
+                        unit = unit
                     )
 
                     if (old == null) add(tile) else update(tile)
