@@ -21,7 +21,13 @@ data class Tile(
     val retained: Boolean = false,
     val isOn: Boolean = false,
     // Every tile belongs to exactly one MQTT account. Existing rows migrate to "default".
-    val accountId: String = DEFAULT_ACCOUNT_ID
+    val accountId: String = DEFAULT_ACCOUNT_ID,
+    // Universal dashboard component metadata. Defaults preserve legacy relay tiles.
+    @ColumnInfo(defaultValue = "'SWITCH'") val widgetType: String = "SWITCH",
+    @ColumnInfo(defaultValue = "'esp1'") val deviceId: String = "esp1",
+    @ColumnInfo(defaultValue = "''") val unit: String = "",
+    @ColumnInfo(defaultValue = "0") val minValue: Float = 0f,
+    @ColumnInfo(defaultValue = "100") val maxValue: Float = 100f
 )
 
 const val DEFAULT_ACCOUNT_ID = "default"
@@ -52,7 +58,7 @@ interface TileDao {
 
 @Database(
     entities = [Tile::class, MqttAccount::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -77,6 +83,16 @@ abstract class AppDatabase : RoomDatabase() {
                     createdAt INTEGER NOT NULL,
                     updatedAt INTEGER NOT NULL
                 )""")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tiles ADD COLUMN widgetType TEXT NOT NULL DEFAULT 'SWITCH'")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN deviceId TEXT NOT NULL DEFAULT 'esp1'")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN unit TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN minValue REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tiles ADD COLUMN maxValue REAL NOT NULL DEFAULT 100")
             }
         }
     }
