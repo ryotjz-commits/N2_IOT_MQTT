@@ -16,7 +16,23 @@ class MqttManager(context: Context) {
     var onMessage: ((String,String)->Unit)?=null
     var onStatus: ((String)->Unit)?=null
     private val topics=CopyOnWriteArrayList<Pair<String,Int>>()
-    fun setTopics(items: List<Pair<String,Int>>) { topics.clear(); topics.addAll(items.distinctBy { it.first }) }
+    fun setTopics(items: List<Pair<String,Int>>) {
+        val next = items.distinctBy { it.first }
+        val previous = topics.toList()
+        topics.clear()
+        topics.addAll(next)
+        val active = client?.takeIf { it.isConnected } ?: return
+        try {
+            val removed = previous.map { it.first }.filter { old -> next.none { it.first == old } }
+            if (removed.isNotEmpty()) active.unsubscribe(removed.toTypedArray())
+            next.filter { candidate -> previous.none { it.first == candidate.first } }
+                .forEach { (topic, qos) -> active.subscribe(topic, qos) }
+        } catch (e: Exception) {
+            Log.e("N2IOT", "Gagal memperbarui subscription MQTT", e)
+            status = "Gagal memperbarui topic: ${e.message}"
+            onStatus?.invoke(status)
+        }
+    }
     suspend fun connect(s: MqttSettings) = withContext(Dispatchers.IO) {
         require(s.host.isNotBlank()) { "Host broker wajib diisi" }
         status="Menghubungkan..."; onStatus?.invoke(status)
@@ -30,7 +46,7 @@ class MqttManager(context: Context) {
             })
             val options=MqttConnectOptions().apply { isAutomaticReconnect=true; isCleanSession=true; connectionTimeout=15; keepAliveInterval=30; userName=s.username.takeIf { it.isNotBlank() }; password=s.password.takeIf { it.isNotBlank() }?.toCharArray() }
             c.connect(options); topics.forEach { (topic,qos)-> c.subscribe(topic,qos) }; client=c
-            status="Terhubung ke EMQX"; onStatus?.invoke(status)
+            status="Terhubung"; onStatus?.invoke(status)
         } catch(e: Exception) { status="Terputus"; onStatus?.invoke("Gagal: ${e.message ?: "periksa host, kredensial, atau SSL/TLS"}"); throw e }
     }
     fun disconnect() { try { client?.disconnect() } finally { client=null; status="Terputus"; onStatus?.invoke(status) } }
