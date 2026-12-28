@@ -32,6 +32,9 @@ android {
 // Samakan toolchain Kotlin ke versi 17
 kotlin {
     jvmToolchain(17)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
