@@ -28,7 +28,7 @@ class MqttManager(context: Context) {
                 override fun messageArrived(topic:String, message:MqttMessage) { onMessage?.invoke(topic, message.toString()) }
                 override fun deliveryComplete(token: IMqttDeliveryToken?) {}
             })
-            val options=MqttConnectOptions().apply { isAutomaticReconnect=true; isCleanSession=true; connectionTimeout=15; keepAliveInterval=30; userName=s.username.takeIf { it.isNotBlank() }?.toCharArray(); password=s.password.takeIf { it.isNotBlank() }?.toCharArray() }
+            val options=MqttConnectOptions().apply { isAutomaticReconnect=true; isCleanSession=true; connectionTimeout=15; keepAliveInterval=30; userName=s.username.takeIf { it.isNotBlank() }; password=s.password.takeIf { it.isNotBlank() }?.toCharArray() }
             c.connect(options); topics.forEach { (topic,qos)-> c.subscribe(topic,qos) }; client=c
             status="Terhubung ke EMQX"; onStatus?.invoke(status)
         } catch(e: Exception) { status="Terputus"; onStatus?.invoke("Gagal: ${e.message ?: "periksa host, kredensial, atau SSL/TLS"}"); throw e }
