@@ -3,7 +3,7 @@
 Starter project native Kotlin + Jetpack Compose + Material 3, minSdk 24, package `com.noviahome.iotmqtt`.
 
 ## Fitur yang sudah disediakan
-- MQTT Paho dengan TLS (`ssl://host:8883`), kredensial dapat diedit dan disimpan melalui DataStore.
+- MQTT Paho dengan TLS (`ssl://host:8883`), kredensial akun disimpan terenkripsi memakai Android Keystore (AES/GCM).
 - Auto reconnect MQTT, subscribe topic unik dari tile saat connect.
 - Room database untuk tile; dashboard 4 channel bawaan; parsing JSON path sederhana `$.ch1` sampai `$.ch4`.
 - Publish payload ON/OFF, menunggu state dari pesan masuk untuk memperbarui tile.
@@ -12,7 +12,7 @@ Starter project native Kotlin + Jetpack Compose + Material 3, minSdk 24, package
 
 ## Catatan penting sebelum dipakai produksi
 - Ini adalah starter source, bukan APK yang sudah ditandatangani/diuji pada perangkat. Tambahkan pengujian broker EMQX Anda.
-- Untuk keamanan produksi, password saat ini tersimpan di Preferences DataStore biasa. Ganti dengan penyimpanan terenkripsi berbasis Android Keystore sebelum distribusi luas.
+- Password profil akun dan pengaturan broker legacy dienkripsi memakai Android Keystore. Instalasi lama yang masih memiliki password plaintext hanya membacanya untuk kompatibilitas; penyimpanan plaintext dihapus saat pengaturan disimpan ulang. Jika data aplikasi/Keystore dipulihkan secara parsial, password mungkin perlu dimasukkan ulang.
 - Penanganan pesan masuk menggunakan JSON path satu tingkat (`$.ch1`), sesuai contoh channel. Belum mendukung JSONPath kompleks.
 - Saat ini log disimpan sementara selama aplikasi berjalan; Room menyimpan tile, bukan histori log.
 - Tombol Connect menggunakan setting tersimpan terakhir; tekan Simpan sebelum Connect setelah mengubah konfigurasi.

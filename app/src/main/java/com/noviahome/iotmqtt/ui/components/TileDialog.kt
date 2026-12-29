@@ -128,7 +128,13 @@ fun TileDialog(
                     Row { TextButton(onClick = close) { Text("Batal") }; Button(onClick = {
                         if (name.isBlank()) { error = "Nama tile wajib diisi"; return@Button }
                         if (publishEnabled && type in listOf("SWITCH", "BUTTON", "SLIDER") && pub.isBlank()) { error = "Topic publish wajib diisi"; return@Button }
-                        val value = Tile(id = old?.id ?: 0, name = name.trim(), subTopic = sub.trim(), jsonPath = jsonPath.trim(), publishEnabled = publishEnabled, pubTopic = pub.trim(), payloadOn = on, payloadOff = off, qos = qos, retained = retain, isOn = old?.isOn ?: false, accountId = old?.accountId ?: accountId, widgetType = type, deviceId = sub.substringAfter("novia/", "").substringBefore("/"), unit = unit, minValue = minValue.toFloatOrNull() ?: 0f, maxValue = maxValue.toFloatOrNull()?.takeIf { it > (minValue.toFloatOrNull() ?: 0f) } ?: 100f, iconKey = iconKey, colorOn = colorOn, colorOff = colorOff, columnSpan = colSpan, rowSpan = rowSpan, positionIndex = old?.positionIndex ?: nextPosition, statusMatchMode = statusMode)
+                        if (type in listOf("SWITCH", "SENSOR", "GAUGE", "CHART", "CAMERA") && sub.isBlank()) { error = "Topic subscribe wajib diisi untuk menerima status/data"; return@Button }
+                        val parsedMin = minValue.toFloatOrNull()
+                        val parsedMax = maxValue.toFloatOrNull()
+                        if (type in listOf("SLIDER", "GAUGE") && (parsedMin == null || parsedMax == null || !parsedMin.isFinite() || !parsedMax.isFinite() || parsedMax <= parsedMin)) {
+                            error = "Rentang nilai tidak valid. Maksimum harus lebih besar dari minimum."; return@Button
+                        }
+                        val value = Tile(id = old?.id ?: 0, name = name.trim(), subTopic = sub.trim(), jsonPath = jsonPath.trim(), publishEnabled = publishEnabled, pubTopic = pub.trim(), payloadOn = on, payloadOff = off, qos = qos.coerceIn(0, 2), retained = retain, isOn = old?.isOn ?: false, accountId = old?.accountId ?: accountId, widgetType = type, deviceId = sub.trim().substringAfter("novia/", "").substringBefore("/"), unit = unit.trim(), minValue = parsedMin ?: 0f, maxValue = parsedMax ?: 100f, iconKey = iconKey, colorOn = colorOn, colorOff = colorOff, columnSpan = colSpan.coerceIn(1, 2), rowSpan = rowSpan.coerceIn(1, 2), positionIndex = old?.positionIndex ?: nextPosition, statusMatchMode = statusMode)
                         if (old == null) add(value) else update(value)
                     }) { Text("Simpan") } }
                 }

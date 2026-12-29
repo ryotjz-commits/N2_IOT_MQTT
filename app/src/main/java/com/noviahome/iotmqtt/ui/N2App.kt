@@ -124,12 +124,15 @@ fun N2App(
                     latestValues = latestValues + (tile.id to value)
                     if (tile.widgetType == "SWITCH") {
                         val normalized = value.trim().trim('"', '\'')
-                        val isOn = if (tile.statusMatchMode == "CONTAINS") {
-                            normalized.contains(tile.payloadOn, ignoreCase = true)
-                        } else normalized == tile.payloadOn.trim().trim('"', '\'')
-                        val isOff = if (tile.statusMatchMode == "CONTAINS") {
-                            normalized.contains(tile.payloadOff, ignoreCase = true)
-                        } else normalized == tile.payloadOff.trim().trim('"', '\'')
+                        val onPayload = tile.payloadOn.trim().trim('"', '\'')
+                        val offPayload = tile.payloadOff.trim().trim('"', '\'')
+                        val isOn = onPayload.isNotEmpty() && if (tile.statusMatchMode == "CONTAINS") {
+                            normalized.contains(onPayload, ignoreCase = true)
+                        } else normalized.equals(onPayload, ignoreCase = true)
+                        val isOff = offPayload.isNotEmpty() && if (tile.statusMatchMode == "CONTAINS") {
+                            normalized.contains(offPayload, ignoreCase = true)
+                        } else normalized.equals(offPayload, ignoreCase = true)
+                        // Ignore unknown payloads; do not force a switch OFF on unrelated telemetry.
                         if (isOn || isOff) dao.update(tile.copy(isOn = isOn))
                     }
                 }
@@ -342,7 +345,7 @@ fun N2App(
                                     }
                                     .combinedClickable(
                                         onClick = {
-                                            if (!editMode && tile.widgetType in listOf("SWITCH", "BUTTON") && tile.publishEnabled && mqtt.isConnected()) {
+                                            if (!editMode && tile.widgetType in listOf("SWITCH", "BUTTON") && tile.publishEnabled) {
                                                 if (!mqtt.isConnected()) {
                                                     toast = "MQTT belum terhubung"
                                                 } else {
@@ -422,11 +425,27 @@ fun N2App(
                                             Text("Tekan untuk menjalankan", modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSecondaryContainer)
                                         }
                                     } else if (tile.widgetType == "SLIDER") {
-                                        val sliderValue = latestValues[tile.id]?.toFloatOrNull() ?: tile.minValue
+                                        val incomingSliderValue = latestValues[tile.id]?.toFloatOrNull()
+                                            ?.takeIf { it.isFinite() }
+                                            ?.coerceIn(tile.minValue, tile.maxValue) ?: tile.minValue
+                                        var sliderValue by remember(tile.id, latestValues[tile.id]) {
+                                            mutableFloatStateOf(incomingSliderValue)
+                                        }
                                         Text("${sliderValue} ${tile.unit}".trim(), style = MaterialTheme.typography.titleMedium)
-                                        Slider(value = sliderValue.coerceIn(tile.minValue, tile.maxValue), onValueChange = { value ->
-                                            if (mqtt.isConnected() && tile.publishEnabled) scope.launch { runCatching { mqtt.publish(tile.pubTopic, value.toString(), tile.qos, tile.retained) }.onFailure { toast = it.message ?: "Gagal" } }
-                                        }, valueRange = tile.minValue..tile.maxValue, enabled = !editMode && tile.publishEnabled && mqtt.isConnected())
+                                        Slider(
+                                            value = sliderValue,
+                                            onValueChange = { sliderValue = it },
+                                            onValueChangeFinished = {
+                                                if (mqtt.isConnected() && tile.publishEnabled) {
+                                                    scope.launch {
+                                                        runCatching { mqtt.publish(tile.pubTopic, sliderValue.toString(), tile.qos, tile.retained) }
+                                                            .onFailure { toast = it.message ?: "Gagal mengirim nilai slider" }
+                                                    }
+                                                } else if (!editMode && tile.publishEnabled) toast = "MQTT belum terhubung"
+                                            },
+                                            valueRange = tile.minValue..tile.maxValue,
+                                            enabled = !editMode && tile.publishEnabled && mqtt.isConnected()
+                                        )
                                     } else {
                                         val value = latestValues[tile.id]
                                         Text(value?.let { "$it ${tile.unit}".trim() } ?: "Menunggu data…", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
