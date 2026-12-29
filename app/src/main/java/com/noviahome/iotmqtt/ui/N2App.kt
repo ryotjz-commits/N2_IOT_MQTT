@@ -342,7 +342,7 @@ fun N2App(
                                     }
                                     .combinedClickable(
                                         onClick = {
-                                            if (!editMode && tile.widgetType in listOf("SWITCH", "BUTTON") && tile.publishEnabled && status.startsWith("Terhubung")) {
+                                            if (!editMode && tile.widgetType in listOf("SWITCH", "BUTTON") && tile.publishEnabled && mqtt.isConnected()) {
                                                 if (!mqtt.isConnected()) {
                                                     toast = "MQTT belum terhubung"
                                                 } else {
@@ -407,7 +407,7 @@ fun N2App(
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                             Switch(
                                                 checked = tile.isOn,
-                                                enabled = !editMode && tile.publishEnabled && status.startsWith("Terhubung"),
+                                                enabled = !editMode && tile.publishEnabled && mqtt.isConnected(),
                                                 onCheckedChange = { desired ->
                                                     if (!mqtt.isConnected()) toast = "MQTT belum terhubung"
                                                     else scope.launch {
